@@ -1,0 +1,168 @@
+body {
+  overflow: hidden;
+}
+
+.layout {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  max-width: none;
+}
+
+.layout.panel-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.scene-panel {
+  min-height: 0;
+  height: 100%;
+  padding: 12px;
+}
+
+.canvas-wrap {
+  height: 100%;
+  min-height: 0;
+}
+
+.sidebar {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 22px;
+}
+
+.sidebar[hidden] {
+  display: none;
+}
+
+.game-title {
+  padding: 0 0 18px;
+}
+
+.game-title h1 {
+  margin: 0;
+  font: 400 28px/1 "DM Serif Display", Georgia, serif;
+  letter-spacing: -.03em;
+}
+
+.player {
+  padding: 8px;
+}
+
+.player-avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 23px;
+}
+
+.game-status {
+  margin: 12px 0;
+}
+
+.section-title {
+  margin-top: 20px;
+  padding-top: 18px;
+}
+
+.moves {
+  height: auto;
+  min-height: 42px;
+  max-height: 140px;
+  margin: 10px 0 16px;
+}
+
+.empty-moves {
+  font: 12px/1.5 "DM Sans", sans-serif;
+}
+
+.online-panel {
+  margin-bottom: 0;
+}
+
+.panel-toggle {
+  position: absolute;
+  top: 17px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid #e8dfc875;
+  background: #252921cc;
+  color: #f5eee1;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.panel-toggle:hover,
+.panel-toggle:focus-visible {
+  background: #5e5949;
+}
+
+.panel-toggle:focus-visible {
+  outline: 2px solid #f5eee1;
+  outline-offset: 2px;
+}
+
+.zoom-controls button {
+  width: 38px;
+  height: 38px;
+}
+
+.board-status {
+  position: absolute;
+  bottom: 17px;
+  left: 18px;
+  max-width: 55%;
+  padding: 7px 10px;
+  background: #252921cc;
+  color: #f5eee1;
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.render-stats,
+.fullscreen-status {
+  bottom: 58px;
+}
+
+.canvas-wrap:fullscreen .panel-toggle,
+.canvas-wrap.viewport-fullscreen .panel-toggle {
+  display: none;
+}
+
+dialog {
+  max-height: 95vh;
+  overflow-y: auto;
+}
+
+@media (max-width: 760px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .layout.panel-hidden {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .scene-panel {
+    padding: 8px 8px 0;
+  }
+
+  .layout.panel-hidden .scene-panel {
+    padding-bottom: 8px;
+  }
+
+  .sidebar {
+    padding: 18px;
+  }
+
+  .scene-hint {
+    display: none;
+  }
+}

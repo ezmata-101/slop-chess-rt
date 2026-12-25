@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#171915" />
+    <meta name="description" content="A quiet place for a game of chess, rendered with real-time ray tracing." />
+    <title>slop-chess</title>
+  </head>
+  <body>
+    <div id="app">
+      <main class="layout">
+        <section class="scene-panel" aria-label="Chess board">
+          <div class="canvas-wrap" id="canvas-wrap">
+            <canvas id="scene" aria-label="Ray-traced chess board. Use the keyboard board in Controls for keyboard play."></canvas>
+            <div id="render-error" class="render-error" hidden></div>
+            <button id="panel-toggle" class="panel-toggle" type="button" aria-controls="game-panel" aria-expanded="true" aria-label="Hide controls" title="Hide controls"><span aria-hidden="true">☰</span> Controls</button>
+            <div id="check-banner" class="check-banner" aria-hidden="true" hidden></div>
+            <div class="zoom-controls"><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="fullscreen-toggle" type="button" aria-label="Enter fullscreen" aria-pressed="false" title="Enter fullscreen">⛶</button></div>
+            <div id="board-status" class="board-status" role="status" aria-live="polite">White to move</div>
+            <div class="scene-hint"><span class="mouse-icon">◉</span> DRAG TO ORBIT <span>·</span> SCROLL TO ZOOM</div>
+            <div id="fullscreen-status" class="fullscreen-status" role="status" hidden></div>
+            <pre id="render-stats" class="render-stats" hidden></pre>
+          </div>
+        </section>
+        <aside class="sidebar" id="game-panel" aria-label="Game controls">
+          <div class="game-title"><h1>slop-chess</h1></div>
+          <div class="player" id="black-player"><div class="player-avatar dark-avatar">♚</div><div><strong>Black</strong></div><span class="turn-indicator">YOUR TURN</span></div>
+          <div class="captured-line"><span>CAPTURED BY BLACK</span><span id="captured-by-black" aria-label="Black has captured no pieces">—</span></div>
+          <div class="player active" id="white-player"><div class="player-avatar light-avatar">♔</div><div><strong>White</strong></div><span class="turn-indicator">YOUR TURN</span></div>
+          <div class="captured-line"><span>CAPTURED BY WHITE</span><span id="captured-by-white" aria-label="White has captured no pieces">—</span></div>
+          <div class="game-status" id="game-status">White to move</div>
+          <div class="actions"><button id="undo" class="button secondary" type="button">↶ <span>Undo move</span></button><button id="reset" class="button secondary" type="button">↻ <span>New game</span></button></div>
+          <button id="sound-toggle" class="text-button sound-toggle" type="button" aria-pressed="true">♪ Sound on</button>
+          <div id="proposal" class="proposal" hidden><p id="proposal-message"></p><div class="actions"><button id="proposal-accept" class="button secondary" type="button">Accept</button><button id="proposal-decline" class="button secondary" type="button">Decline</button><button id="proposal-cancel" class="button secondary" type="button">Cancel request</button></div></div>
+          <div class="section-title"><span>MOVES</span><span id="move-count">00</span></div>
+          <div id="moves" class="moves"><p class="empty-moves">No moves yet.</p></div>
+          <div class="online-panel">
+            <div class="lighting-heading"><span id="game-mode">LOCAL GAME</span></div>
+            <p id="online-status" class="online-status" role="status" aria-live="polite">Play on this device.</p>
+            <button id="create-room" class="button secondary online-button" type="button">Create online game</button>
+            <div id="room-controls" hidden>
+              <label for="invite-link">Invite link</label>
+              <div class="invite-row"><input id="invite-link" type="text" readonly /><button id="copy-invite" class="button secondary" type="button">Copy</button></div>
+              <button id="leave-room" class="text-button" type="button">Leave room ↗</button>
+            </div>
+          </div>
+          <details class="settings">
+            <summary><span>SETTINGS</span><span class="settings-toggle">+</span></summary>
+            <div class="settings-content">
+              <div class="lighting-heading"><span>LIGHTS</span><span id="light-count"></span></div>
+              <div id="lights"></div>
+              <div class="lighting-actions"><button id="add-light" class="button secondary" type="button">+ Add light</button><button id="reset-lights" class="button secondary" type="button">Reset lights</button></div>
+              <p class="lighting-help">Up to four lights. Shadows cost more performance.</p>
+              <label for="quality">Render quality</label>
+              <select id="quality"><option value="0.5">Performance</option><option value="0.75" selected>Balanced</option><option value="1">High</option></select>
+              <label for="camera-mode">Camera</label>
+              <select id="camera-mode"><option value="perspective">Perspective</option><option value="cinematic">Cinematic</option><option value="top">Top-down</option></select>
+              <label for="debug-mode">Visualization</label>
+              <select id="debug-mode"><option value="0">Beauty</option><option value="1">Normals</option><option value="2">Albedo</option><option value="3">Depth</option><option value="4">Direct lighting</option><option value="5">Reflections</option></select>
+              <label class="check-label"><input id="show-render-stats" type="checkbox" /> Show render statistics</label>
+              <button id="camera-reset" class="text-button" type="button">Reset camera ↗</button>
+              <div class="lighting-actions"><button id="save-scene" class="button secondary" type="button">Save scene</button><button id="load-scene" class="button secondary" type="button" disabled>Load saved scene</button></div>
+              <p id="scene-save-status" class="lighting-help" role="status">Saved on this browser only.</p>
+            </div>
+          </details>
+          <details class="accessible-board">
+            <summary>PLAY WITH KEYBOARD <span>+</span></summary>
+            <p>Select a piece, then select its destination.</p>
+            <div id="board-grid" class="board-grid" role="group" aria-label="Accessible chess board"></div>
+          </details>
+        </aside>
+      </main>
+      <dialog id="promotion-dialog">
+        <form method="dialog"><p class="eyebrow">A PAWN'S NEXT CHAPTER</p><h2>Choose a promotion<span>.</span></h2><p>Your pawn has reached the other side.</p><div class="promotion-options"><button value="q">♕ <span>Queen</span></button><button value="r">♖ <span>Rook</span></button><button value="b">♗ <span>Bishop</span></button><button value="n">♘ <span>Knight</span></button></div></form>
+      </dialog>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
