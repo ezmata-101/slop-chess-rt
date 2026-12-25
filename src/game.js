@@ -68,6 +68,19 @@ export function capturedPieces(chess) {
   return captured;
 }
 
+export function materialScore(chess) {
+  const values = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+  const captured = capturedPieces(chess);
+  const totals = Object.fromEntries(['w', 'b'].map((color) => [
+    color, captured[color].reduce((sum, piece) => sum + values[piece.type], 0),
+  ]));
+  const material = { w: 0, b: 0 };
+  for (const piece of chess.board().flat()) {
+    if (piece && piece.type !== 'k') material[piece.color] += values[piece.type];
+  }
+  return { totals, advantage: material.w - material.b };
+}
+
 export function capturedWorldPosition(color, index) {
   const side = color === 'b' ? 1 : -1;
   return [side * (5.02 + Math.floor(index / 8) * .8), side * (3.15 - (index % 8) * .9)];

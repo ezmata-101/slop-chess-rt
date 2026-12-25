@@ -16,7 +16,8 @@
             <div id="render-error" class="render-error" hidden></div>
             <button id="panel-toggle" class="panel-toggle" type="button" aria-controls="game-panel" aria-expanded="true" aria-label="Hide controls" title="Hide controls"><span aria-hidden="true">☰</span> Controls</button>
             <div id="check-banner" class="check-banner" aria-hidden="true" hidden></div>
-            <div class="zoom-controls"><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="fullscreen-toggle" type="button" aria-label="Enter fullscreen" aria-pressed="false" title="Enter fullscreen">⛶</button></div>
+            <div class="zoom-controls"><button id="camera-lock" type="button" aria-label="Lock camera" aria-pressed="false" title="Lock camera">🔓</button><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="fullscreen-toggle" type="button" aria-label="Enter fullscreen" aria-pressed="false" title="Enter fullscreen">⛶</button></div>
+            <div class="board-clocks" aria-label="Match clocks"><span>BLACK <strong id="board-clock-black">5:00</strong></span><span>WHITE <strong id="board-clock-white">5:00</strong></span></div>
             <div id="board-status" class="board-status" role="status" aria-live="polite">White to move</div>
             <div class="scene-hint"><span class="mouse-icon">◉</span> DRAG TO ORBIT <span>·</span> SCROLL TO ZOOM</div>
             <div id="fullscreen-status" class="fullscreen-status" role="status" hidden></div>
@@ -25,10 +26,10 @@
         </section>
         <aside class="sidebar" id="game-panel" aria-label="Game controls">
           <div class="game-title"><h1>slop-chess</h1></div>
-          <div class="player" id="black-player"><div class="player-avatar dark-avatar">♚</div><div><strong>Black</strong></div><span class="turn-indicator">YOUR TURN</span></div>
-          <div class="captured-line"><span>CAPTURED BY BLACK</span><span id="captured-by-black" aria-label="Black has captured no pieces">—</span></div>
-          <div class="player active" id="white-player"><div class="player-avatar light-avatar">♔</div><div><strong>White</strong></div><span class="turn-indicator">YOUR TURN</span></div>
-          <div class="captured-line"><span>CAPTURED BY WHITE</span><span id="captured-by-white" aria-label="White has captured no pieces">—</span></div>
+          <div class="player" id="black-player"><div class="player-avatar dark-avatar">♚</div><div><strong>Black</strong> <span id="advantage-black"></span><div class="clock" id="clock-black">5:00</div></div><span class="turn-indicator">YOUR TURN</span></div>
+          <div class="captured-line"><span>CAPTURED BY BLACK · <b id="score-black">0</b> PTS</span><span id="captured-by-black" aria-label="Black has captured no pieces">—</span></div>
+          <div class="player active" id="white-player"><div class="player-avatar light-avatar">♔</div><div><strong>White</strong> <span id="advantage-white"></span><div class="clock" id="clock-white">5:00</div></div><span class="turn-indicator">YOUR TURN</span></div>
+          <div class="captured-line"><span>CAPTURED BY WHITE · <b id="score-white">0</b> PTS</span><span id="captured-by-white" aria-label="White has captured no pieces">—</span></div>
           <div class="game-status" id="game-status">White to move</div>
           <div class="actions"><button id="undo" class="button secondary" type="button">↶ <span>Undo move</span></button><button id="reset" class="button secondary" type="button">↻ <span>New game</span></button></div>
           <button id="sound-toggle" class="text-button sound-toggle" type="button" aria-pressed="true">♪ Sound on</button>
@@ -45,6 +46,18 @@
               <button id="leave-room" class="text-button" type="button">Leave room ↗</button>
             </div>
           </div>
+          <details class="settings" id="time-settings">
+            <summary><span>TIME CONTROL</span><span class="settings-toggle">+</span></summary>
+            <div class="settings-content">
+              <label for="time-preset">Minutes per player</label>
+              <select id="time-preset"><option value="3">3 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="custom">Custom</option></select>
+              <label for="time-custom" id="time-custom-label" hidden>Custom minutes</label>
+              <input id="time-custom" type="number" min="0" step="any" value="15" hidden />
+              <label for="time-increment">Increment per move (seconds)</label>
+              <input id="time-increment" type="number" min="0" step="any" value="0" />
+              <p class="lighting-help" id="time-help" role="status">Starts after White's first move.</p>
+            </div>
+          </details>
           <details class="settings">
             <summary><span>SETTINGS</span><span class="settings-toggle">+</span></summary>
             <div class="settings-content">

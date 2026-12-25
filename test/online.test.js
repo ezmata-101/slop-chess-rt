@@ -134,7 +134,11 @@ test('online rooms validate moves, require agreement, and restore seats', async 
     await new Promise((resolve) => wss.close(resolve));
     await new Promise((resolve) => server.close(resolve));
   });
-  const response = await fetch(`${base}/api/rooms`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+
+  const response = await fetch(`${base}/api/rooms`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initialMs: 300000, incrementMs: 1000 }),
+  });
   assert.equal(response.status, 201);
   const { room, token } = await response.json();
   const connect = async (seatToken) => {
@@ -159,7 +163,8 @@ test('online rooms validate moves, require agreement, and restore seats', async 
   assert.match((await white.next((m) => m.type === 'error')).message, /not legal/i);
   white.send({ type: 'move', from: 'e2', to: 'e4' });
   await black.next((m) => m.type === 'state' && m.pgn.includes('e4'));
-  await white.next((m) => m.type === 'state' && m.pgn.includes('e4'));
+  const firstMove = await white.next((m) => m.type === 'state' && m.pgn.includes('e4'));
+  assert.equal(firstMove.clock.remaining.w, 301000);
   black.send({ type: 'move', from: 'e7', to: 'e5' });
   await white.next((m) => m.type === 'state' && m.pgn.includes('e5'));
   await black.next((m) => m.type === 'state' && m.pgn.includes('e5'));
@@ -171,10 +176,15 @@ test('online rooms validate moves, require agreement, and restore seats', async 
   black.send({ type: 'respond', accept: false });
   assert.match((await white.next((m) => m.type === 'state' && !m.proposal && m.pgn.includes('e5'))).pgn, /e5/);
   white.send({ type: 'propose', action: 'undo' });
-  await black.next((m) => m.type === 'state' && m.proposal?.action === 'undo');
+  const pending = await black.next((m) => m.type === 'state' && m.proposal?.action === 'undo');
+  await new Promise((resolve) => setTimeout(resolve, 120));
   black.send({ type: 'respond', accept: true });
   const undone = await white.next((m) => m.type === 'state' && !m.proposal && m.pgn.includes('e4') && !m.pgn.includes('e5'));
   assert.match(undone.pgn, /e4/);
+  assert.equal(undone.clock.running, 'b');
+  assert.ok(undone.clock.remaining.b <= pending.clock.remaining.b);
+  assert.ok(undone.clock.remaining.b >= pending.clock.remaining.b - (undone.clock.serverTime - pending.clock.serverTime));
+  assert.ok(undone.clock.remaining.w <= pending.clock.remaining.w - 80);
 
   black.socket.close();
   await white.next((m) => m.type === 'state' && !m.presence.b);
@@ -196,4 +206,154 @@ test('online rooms validate moves, require agreement, and restore seats', async 
   }
   white.send({ type: 'move', from: 'f3', to: 'f4' });
   assert.match((await white.next((m) => m.type === 'error')).message, /game is over/i);
+});
+
+test('online clocks pause on disconnect, expire during requests, and allow reset after timeout', async (t) => {
+  const { server, wss } = createApp();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const clients = [];
+  t.after(async () => {
+    for (const client of clients) client.socket.terminate();
+    await new Promise((resolve) => wss.close(resolve));
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const invalid = await fetch(`${base}/api/rooms`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initialMs: -1, incrementMs: 0 }),
+  });
+  assert.equal(invalid.status, 400);
+  const response = await fetch(`${base}/api/rooms`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initialMs: 700, incrementMs: 0 }),
+  });
+  const { room, token } = await response.json();
+  const connect = async (seatToken) => {
+    const client = new Client(base.replace('http:', 'ws:') + '/ws');
+    clients.push(client);
+    await client.open();
+    client.send({ type: 'join', room, token: seatToken });
+    return client;
+  };
+  const white = await connect(token);
+  await white.next((m) => m.type === 'joined');
+  const black = await connect();
+  const blackSeat = await black.next((m) => m.type === 'joined');
+  await white.next((m) => m.type === 'state' && m.presence.b);
+  white.send({ type: 'move', from: 'e2', to: 'e4' });
+  const started = await white.next((m) => m.type === 'state' && m.clock.running === 'b');
+  assert.equal(started.clock.remaining.w, 700);
+  black.socket.close();
+  const paused = await white.next((m) => m.type === 'state' && m.pgn.includes('e4') && !m.presence.b);
+  assert.equal(paused.clock.running, null);
+  await new Promise((resolve) => setTimeout(resolve, 850));
+  const reconnected = await connect(blackSeat.token);
+  await reconnected.next((m) => m.type === 'joined');
+  const resumed = await reconnected.next((m) => m.type === 'state' && m.clock.running === 'b');
+  assert.ok(resumed.clock.remaining.b > 0);
+  assert.ok(Math.abs(resumed.clock.remaining.b - paused.clock.remaining.b) < 100);
+  white.send({ type: 'propose', action: 'undo' });
+  await reconnected.next((m) => m.type === 'state' && m.proposal?.action === 'undo');
+  const expired = await white.next((m) => m.type === 'state' && m.clock.flagged === 'b');
+  assert.equal(expired.proposal, null);
+  reconnected.send({ type: 'move', from: 'e7', to: 'e5' });
+  assert.match((await reconnected.next((m) => m.type === 'error')).message, /ended on time/i);
+  white.send({ type: 'propose', action: 'reset' });
+  await reconnected.next((m) => m.type === 'state' && m.proposal?.action === 'reset');
+  reconnected.send({ type: 'respond', accept: true });
+  const reset = await white.next((m) => m.type === 'state' && !m.proposal && !m.clock.flagged && !m.pgn.includes('e4'));
+  assert.equal(reset.clock.remaining.b, 700);
+});
+
+test('empty rooms expire after five minutes, and reconnecting cancels and restarts expiry', async (t) => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const timers = new Set();
+  let now = 0;
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    if (delay !== 300000) return originalSetTimeout(callback, delay, ...args);
+    const timer = { callback, at: now + delay, unref() { return this; } };
+    timers.add(timer);
+    return timer;
+  };
+  globalThis.clearTimeout = (timer) => {
+    if (!timers.delete(timer)) originalClearTimeout(timer);
+  };
+  const advance = (ms) => {
+    now += ms;
+    for (const timer of timers) {
+      if (timer.at <= now) {
+        timers.delete(timer);
+        timer.callback();
+      }
+    }
+  };
+  const { server, wss } = createApp();
+  const clients = [];
+  t.after(async () => {
+    for (const client of clients) client.socket.terminate();
+    await new Promise((resolve) => wss.close(resolve));
+    await new Promise((resolve) => server.close(resolve));
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const create = async () => {
+    const response = await fetch(`${base}/api/rooms`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initialMs: 60000, incrementMs: 0 }),
+    });
+    assert.equal(response.status, 201);
+    return response.json();
+  };
+  const connect = async (room, token) => {
+    const client = new Client(base.replace('http:', 'ws:') + '/ws');
+    clients.push(client);
+    await client.open();
+    client.send({ type: 'join', room, token });
+    return client;
+  };
+  const waitForExpiry = async () => {
+    for (let i = 0; i < 100 && timers.size === 0; i++) await new Promise(setImmediate);
+    assert.equal(timers.size, 1);
+  };
+  const unused = await create();
+  const game = await create();
+  const white = await connect(game.room, game.token);
+  await white.next((m) => m.type === 'joined');
+  const black = await connect(game.room);
+  const blackSeat = await black.next((m) => m.type === 'joined');
+  await white.next((m) => m.type === 'state' && m.presence.b);
+  white.send({ type: 'move', from: 'e2', to: 'e4' });
+  await white.next((m) => m.type === 'state' && m.pgn.includes('e4'));
+
+  advance(300000);
+  const expiredUnused = await connect(unused.room, unused.token);
+  assert.match((await expiredUnused.next((m) => m.type === 'fatal')).message, /expired/i);
+
+  black.socket.close();
+  await white.next((m) => m.type === 'state' && m.pgn.includes('e4') && !m.presence.b);
+  advance(300000);
+  const blackAgain = await connect(game.room, blackSeat.token);
+  assert.equal((await blackAgain.next((m) => m.type === 'joined')).color, 'b');
+  assert.match((await blackAgain.next((m) => m.type === 'state')).pgn, /e4/);
+  blackAgain.socket.close();
+  await white.next((m) => m.type === 'state' && m.pgn.includes('e4') && !m.presence.b);
+  const closed = new Promise((resolve) => white.socket.once('close', resolve));
+  white.socket.close();
+  await closed;
+  await waitForExpiry();
+
+  advance(299999);
+  const returned = await connect(game.room, game.token);
+  assert.equal((await returned.next((m) => m.type === 'joined')).color, 'w');
+  assert.match((await returned.next((m) => m.type === 'state')).pgn, /e4/);
+  const returnedClosed = new Promise((resolve) => returned.socket.once('close', resolve));
+  returned.socket.close();
+  await returnedClosed;
+  await waitForExpiry();
+  advance(300000);
+  const expired = await connect(game.room, game.token);
+  assert.match((await expired.next((m) => m.type === 'fatal')).message, /expired/i);
 });

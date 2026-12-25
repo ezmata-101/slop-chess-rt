@@ -32,6 +32,7 @@ export class Renderer {
     this.azimuth = .48;
     this.elevation = .73;
     this.distance = 15.8;
+    this.cameraLocked = false;
     this.lights = lights;
     this.quality = .75;
     this.sample = 0;
@@ -99,6 +100,7 @@ export class Renderer {
   }
 
   resetCamera() {
+    if (this.cameraLocked) return;
     this.azimuth = .48;
     this.elevation = .73;
     this.distance = 15.8;
@@ -106,11 +108,13 @@ export class Renderer {
   }
 
   zoom(factor) {
+    if (this.cameraLocked) return;
     this.distance = Math.max(9, Math.min(23, this.distance * factor));
     this.draw();
   }
 
   setCameraMode(mode) {
+    if (this.cameraLocked) return;
     if (mode === 'cinematic') { this.azimuth = .48; this.elevation = .48; this.distance = 16.8; }
     else if (mode === 'top') { this.azimuth = 0; this.elevation = 1.38; this.distance = 15.8; }
     else { this.azimuth = .48; this.elevation = .73; this.distance = 15.8; }
@@ -277,7 +281,7 @@ export class Renderer {
       const dx = event.clientX - pointer.x;
       const dy = event.clientY - pointer.y;
       if (Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) > 4) pointer.moved = true;
-      if (pointer.moved) {
+      if (pointer.moved && !this.cameraLocked) {
         this.azimuth -= dx * .006;
         this.elevation = Math.max(.22, Math.min(1.38, this.elevation + dy * .006));
         this.draw();

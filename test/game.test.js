@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { capturedPieces, capturedWorldPosition, checkedKing, Game, moveSound, squareToWorld, worldToSquare } from '../src/game.js';
+import { capturedPieces, capturedWorldPosition, checkedKing, Game, materialScore, moveSound, squareToWorld, worldToSquare } from '../src/game.js';
 
 test('selection only permits legal moves for the side to move', () => {
   const game = new Game();
@@ -88,6 +88,7 @@ test('captures include en passant and captured promoted pieces', () => {
   const game = new Game();
   for (const move of ['e4', 'a6', 'e5', 'd5', 'exd6']) game.chess.move(move);
   assert.deepEqual(capturedPieces(game.chess).w, [{ color: 'b', type: 'p' }]);
+  assert.deepEqual(materialScore(game.chess), { totals: { w: 1, b: 0 }, advantage: 1 });
   game.chess.load('1r6/P1k5/8/8/8/8/8/7K w - - 0 1');
   game.chess.move({ from: 'a7', to: 'b8', promotion: 'n' });
   game.chess.move({ from: 'c7', to: 'b8' });
@@ -95,6 +96,7 @@ test('captures include en passant and captured promoted pieces', () => {
     w: [{ color: 'b', type: 'r' }],
     b: [{ color: 'w', type: 'n' }],
   });
+  assert.deepEqual(materialScore(game.chess), { totals: { w: 5, b: 3 }, advantage: 0 });
 });
 
 test('check and move sounds only describe a single new move', () => {

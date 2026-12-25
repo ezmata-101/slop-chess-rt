@@ -6,10 +6,11 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Chess } from 'chess.js';
 import { WebSocket, WebSocketServer } from 'ws';
+import { ChessClock, DEFAULT_TIME_CONTROL, validateTimeControl } from '../src/clock.js';
 
 const root = resolve(fileURLToPath(new URL('../dist/', import.meta.url)));
 const MAX_ROOMS = 1000;
-const ROOM_TTL = 24 * 60 * 60 * 1000;
+const ROOM_TTL = 5 * 60 * 1000;
 const token = () => randomBytes(24).toString('base64url');
 const other = (color) => color === 'w' ? 'b' : 'w';
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -39,20 +40,29 @@ export function createApp({ allowedOrigins = [] } = {}) {
     pgn: room.chess.pgn(),
     presence: { w: room.sockets.w?.readyState === WebSocket.OPEN, b: room.sockets.b?.readyState === WebSocket.OPEN },
     proposal: room.proposal,
+    clock: room.clock.snapshot(),
   });
   const broadcast = (room) => {
     const snapshot = state(room);
+    if (snapshot.clock.flagged && room.proposal?.action === 'undo') room.proposal = snapshot.proposal = null;
+    clearTimeout(room.clockTimer);
+    if (snapshot.clock.running) {
+      room.clockTimer = setTimeout(() => broadcast(room), Math.min(snapshot.clock.remaining[snapshot.clock.running], 2147483647));
+      room.clockTimer.unref();
+    }
     send(room.sockets.w, snapshot);
     send(room.sockets.b, snapshot);
   };
-  const cleanup = () => {
-    const now = Date.now();
-    for (const [id, room] of rooms) {
-      if (!room.sockets.w && !room.sockets.b && now - room.lastActive > ROOM_TTL) rooms.delete(id);
-    }
+  const scheduleExpiry = (id, room) => {
+    clearTimeout(room.expiryTimer);
+    room.expiryTimer = setTimeout(() => {
+      if (!room.sockets.w && !room.sockets.b && rooms.get(id) === room) {
+        clearTimeout(room.clockTimer);
+        rooms.delete(id);
+      }
+    }, ROOM_TTL);
+    room.expiryTimer.unref();
   };
-  const cleanupTimer = setInterval(cleanup, 30 * 60 * 1000);
-  cleanupTimer.unref();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/api/rooms' && req.headers.origin) {
@@ -76,14 +86,27 @@ export function createApp({ allowedOrigins = [] } = {}) {
         res.writeHead(415).end();
         return;
       }
-      cleanup();
       if (rooms.size >= MAX_ROOMS) {
         res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'The server is full. Please try again later.' }));
         return;
       }
+      let control;
+      try {
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1024) throw new Error('Request too large.');
+        }
+        control = validateTimeControl(body ? JSON.parse(body) : DEFAULT_TIME_CONTROL);
+      } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `Invalid time control: ${error.message}` }));
+        return;
+      }
       const id = token();
       const whiteToken = token();
-      rooms.set(id, { chess: new Chess(), tokens: { w: whiteToken, b: null }, sockets: { w: null, b: null }, proposal: null, lastActive: Date.now() });
+      const room = { chess: new Chess(), clock: new ChessClock(control), clockTimer: null, expiryTimer: null, tokens: { w: whiteToken, b: null }, sockets: { w: null, b: null }, proposal: null };
+      rooms.set(id, room);
+      scheduleExpiry(id, room);
       res.writeHead(201, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ room: id, token: whiteToken }));
       return;
     }
@@ -132,6 +155,7 @@ export function createApp({ allowedOrigins = [] } = {}) {
       return;
     }
     let room;
+    let roomId;
     let color;
     const joinTimeout = setTimeout(() => socket.close(1008, 'Join timeout'), 10000);
     socket.on('message', (raw) => {
@@ -151,16 +175,29 @@ export function createApp({ allowedOrigins = [] } = {}) {
         else if (!room.tokens.b) { color = 'b'; room.tokens.b = token(); }
         else { send(socket, { type: 'fatal', message: 'This room already has two players.' }); socket.close(); return; }
         clearTimeout(joinTimeout);
-        if (room.sockets[color]) room.sockets[color].close(4001, 'Connected elsewhere');
+        clearTimeout(room.expiryTimer);
+        room.expiryTimer = null;
+        roomId = msg.room;
+        if (room.sockets[color]) {
+          room.clock.pause();
+          room.sockets[color].close(4001, 'Connected elsewhere');
+        }
         room.sockets[color] = socket;
-        room.lastActive = Date.now();
+        if (room.sockets.w?.readyState === WebSocket.OPEN && room.sockets.b?.readyState === WebSocket.OPEN && !room.chess.isGameOver()) room.clock.resume(room.chess.turn());
         send(socket, { type: 'joined', color, token: room.tokens[color] });
         broadcast(room);
         return;
       }
       if (room.sockets[color] !== socket) return;
-      room.lastActive = Date.now();
       const error = (message) => send(socket, { type: 'error', message });
+      const now = Date.now();
+      if (room.clock.settle(now)) {
+        broadcast(room);
+        if (msg.type !== 'propose' && msg.type !== 'respond' && msg.type !== 'cancel') {
+          error('The game ended on time. Request a new game to play again.');
+          return;
+        }
+      }
       if (msg.type === 'move') {
         if (!room.sockets[other(color)] || room.sockets[other(color)].readyState !== WebSocket.OPEN) { error('Wait for the other player to connect.'); return; }
         if (room.proposal) { error('Resolve the pending request before moving.'); return; }
@@ -169,19 +206,28 @@ export function createApp({ allowedOrigins = [] } = {}) {
         if (!/^[a-h][1-8]$/.test(msg.from) || !/^[a-h][1-8]$/.test(msg.to) || (msg.promotion !== undefined && !['q', 'r', 'b', 'n'].includes(msg.promotion))) { error('Invalid move.'); return; }
         try { room.chess.move({ from: msg.from, to: msg.to, promotion: msg.promotion }); }
         catch { error('That move is not legal.'); return; }
+        room.clock.move(color, room.chess.turn(), room.chess.isGameOver(), now);
         broadcast(room);
       } else if (msg.type === 'propose') {
         if (!['undo', 'reset'].includes(msg.action)) { error('Invalid request.'); return; }
         if (!room.sockets[other(color)] || room.sockets[other(color)].readyState !== WebSocket.OPEN) { error('Wait for the other player to connect.'); return; }
         if (room.proposal) { error('A request is already pending.'); return; }
+        if (msg.action === 'undo' && room.clock.flagged) { error('The game ended on time. Request a new game.'); return; }
         if (msg.action === 'undo' && !room.chess.history().length) { error('There is no move to undo.'); return; }
         room.proposal = { by: color, action: msg.action };
         broadcast(room);
       } else if (msg.type === 'respond') {
+        if (!room.sockets[other(color)] || room.sockets[other(color)].readyState !== WebSocket.OPEN) { error('Wait for the other player to connect.'); return; }
         if (!room.proposal || room.proposal.by === color || typeof msg.accept !== 'boolean') { error('There is no request to respond to.'); return; }
         if (msg.accept) {
-          if (room.proposal.action === 'undo') room.chess.undo();
-          else room.chess.reset();
+          if (room.proposal.action === 'undo') {
+            room.chess.undo();
+            room.clock.pause(now);
+            if (!room.chess.isGameOver()) room.clock.resume(room.chess.turn(), now);
+          } else {
+            room.chess.reset();
+            room.clock.reset();
+          }
         }
         room.proposal = null;
         broadcast(room);
@@ -194,14 +240,21 @@ export function createApp({ allowedOrigins = [] } = {}) {
     socket.on('close', () => {
       clearTimeout(joinTimeout);
       if (room && color && room.sockets[color] === socket) {
+        room.clock.pause();
         room.sockets[color] = null;
         room.proposal = null;
-        room.lastActive = Date.now();
+        if (!room.sockets.w && !room.sockets.b) scheduleExpiry(roomId, room);
         broadcast(room);
       }
     });
   });
-  server.on('close', () => { clearInterval(cleanupTimer); clearInterval(heartbeat); });
+  server.on('close', () => {
+    clearInterval(heartbeat);
+    for (const room of rooms.values()) {
+      clearTimeout(room.clockTimer);
+      clearTimeout(room.expiryTimer);
+    }
+  });
   return { server, wss };
 }
 

@@ -1,6 +1,7 @@
 import './style.css';
 import './layout.css';
-import { capturedPieces, checkedKing, Game, moveSound } from './game.js';
+import { capturedPieces, checkedKing, Game, materialScore, moveSound } from './game.js';
+import { ChessClock, formatClock, validateTimeControl } from './clock.js';
 import { createLight, defaultLights, MAX_LIGHTS } from './lights.js';
 import { OnlineGame, resolveMultiplayerServer } from './online.js';
 import { Renderer } from './renderer.js';
@@ -8,6 +9,9 @@ import { readScene, saveScene } from './scene-settings.js';
 import { SoundEffects } from './sound.js';
 
 const game = new Game();
+let localClock = new ChessClock();
+let localProposal = null;
+let validTimeControl = true;
 const lights = defaultLights();
 const sound = new SoundEffects(window.AudioContext || window.webkitAudioContext);
 const $ = (selector) => document.querySelector(selector);
@@ -21,6 +25,7 @@ let online = null;
 let previousMoves = [];
 let awaitingOnlineSnapshot = false;
 let proposalWasPresent = false;
+let renderedPosition = null;
 const room = new URL(location.href).searchParams.get('room');
 let multiplayerServer = null;
 let multiplayerUnavailable = '';
@@ -51,7 +56,8 @@ function setPanelOpen(open) {
 $('#panel-toggle').addEventListener('click', () => setPanelOpen($('#game-panel').hidden));
 
 function choose(square) {
-  if (game.chess.isGameOver() || promotionTo || (online?.room && !online.canMove())) return;
+  if (!online?.room && localClock.settle()) { update(); return; }
+  if (!validTimeControl || game.chess.isGameOver() || promotionTo || localProposal || (online?.room && !online.canMove())) return;
   const action = game.choose(square);
   if (action === 'move') makeMove(square);
   if (action === 'promotion') {
@@ -64,7 +70,13 @@ function choose(square) {
 function makeMove(square, promotion) {
   if (online?.room) {
     if (online.canMove()) online.send({ type: 'move', from: game.selected, to: square, promotion });
-  } else game.move(square, promotion);
+  } else {
+    const now = Date.now();
+    if (localClock.settle(now)) { update(); return; }
+    const color = game.chess.turn();
+    game.move(square, promotion);
+    localClock.move(color, game.chess.turn(), game.chess.isGameOver(), now);
+  }
 }
 
 function onlineChange(event) {
@@ -73,6 +85,16 @@ function onlineChange(event) {
     $('#promotion-dialog').close();
   }
   if (event === 'joined') awaitingOnlineSnapshot = true;
+  if (event === 'state' && online.clock) {
+    const { initialMs, incrementMs } = online.clock.control;
+    const minutes = initialMs / 60000;
+    const preset = [3, 5, 10].includes(minutes) ? String(minutes) : 'custom';
+    $('#time-preset').value = preset;
+    $('#time-custom').value = String(minutes);
+    $('#time-custom').hidden = $('#time-custom-label').hidden = preset !== 'custom';
+    $('#time-increment').value = String(incrementMs / 1000);
+    $('#time-help').textContent = "Online time control · starts after White's first move.";
+  }
   const silent = event === 'state' && awaitingOnlineSnapshot;
   if (silent) awaitingOnlineSnapshot = false;
   update({ silent });
@@ -81,6 +103,8 @@ function onlineChange(event) {
 function status() {
   const chess = game.chess;
   const side = chess.turn() === 'w' ? 'White' : 'Black';
+  const flagged = online?.room ? online.clock?.flagged : localClock.flagged;
+  if (flagged) return `${flagged === 'w' ? 'Black' : 'White'} wins on time.`;
   if (chess.isCheckmate()) return `Checkmate — ${side === 'White' ? 'Black' : 'White'} wins.`;
   if (chess.isStalemate()) return 'Draw by stalemate.';
   if (chess.isThreefoldRepetition()) return 'Draw by threefold repetition.';
@@ -92,6 +116,11 @@ function status() {
 
 function update({ silent = false } = {}) {
   const chess = game.chess;
+  if (!online?.room && localClock.flagged) {
+    localProposal = null;
+    game.clearSelection();
+    if (promotionTo) { promotionTo = null; $('#promotion-dialog').close(); }
+  }
   const soundKind = moveSound(chess, previousMoves);
   previousMoves = chess.history();
   if (!silent && soundKind) void sound.play(soundKind);
@@ -108,19 +137,21 @@ function update({ silent = false } = {}) {
       : `You are ${online.color === 'w' ? 'White' : 'Black'}. Both players connected.`);
   } else $('#online-status').textContent = multiplayerUnavailable || 'Play on this device.';
   if (!isOnline && multiplayerUnavailable) $('#create-room').disabled = true;
-  const proposal = isOnline ? online.proposal : null;
-  const incomingProposal = proposal && proposal.by !== online.color;
+  const proposal = isOnline ? online.proposal : localProposal;
+  const incomingProposal = proposal && (!isOnline || proposal.by !== online.color);
   const newIncomingProposal = incomingProposal && !proposalWasPresent;
   if (newIncomingProposal) setPanelOpen(true);
   proposalWasPresent = Boolean(proposal);
   $('#proposal').hidden = !proposal;
   if (proposal) {
-    const mine = proposal.by === online.color;
-    $('#proposal-message').textContent = `${mine ? 'You requested' : 'Your opponent requests'} ${proposal.action === 'undo' ? 'an undo' : 'a new game'}.`;
+    const mine = isOnline && proposal.by === online.color;
+    $('#proposal-message').textContent = isOnline
+      ? `${mine ? 'You requested' : 'Your opponent requests'} ${proposal.action === 'undo' ? 'an undo' : 'a new game'}.`
+      : 'Opponent: approve the undo?';
     $('#proposal-accept').hidden = mine;
     $('#proposal-decline').hidden = mine;
     $('#proposal-cancel').hidden = !mine;
-    for (const id of ['proposal-accept', 'proposal-decline', 'proposal-cancel']) $(`#${id}`).disabled = online.awaiting || !online.connected;
+    for (const id of ['proposal-accept', 'proposal-decline', 'proposal-cancel']) $(`#${id}`).disabled = isOnline && (online.awaiting || !online.connected);
     if (newIncomingProposal) $('#proposal').scrollIntoView({ block: 'nearest' });
   }
   const gameStatus = status();
@@ -135,20 +166,26 @@ function update({ silent = false } = {}) {
     const side = chess.turn() === 'w' ? 'White' : 'Black';
     banner.textContent = chess.isCheckmate() ? `CHECKMATE · ${side === 'White' ? 'BLACK' : 'WHITE'} WINS` : `CHECK · ${side.toUpperCase()} KING`;
   }
-  $('#white-player').classList.toggle('active', chess.turn() === 'w' && !chess.isGameOver());
-  $('#black-player').classList.toggle('active', chess.turn() === 'b' && !chess.isGameOver());
+  const flagged = isOnline ? online.clock?.flagged : localClock.flagged;
+  $('#white-player').classList.toggle('active', chess.turn() === 'w' && !chess.isGameOver() && !flagged);
+  $('#black-player').classList.toggle('active', chess.turn() === 'b' && !chess.isGameOver() && !flagged);
   $('#white-player .turn-indicator').textContent = isOnline && online.color !== 'w' ? 'TO MOVE' : 'YOUR TURN';
   $('#black-player .turn-indicator').textContent = isOnline && online.color !== 'b' ? 'TO MOVE' : 'YOUR TURN';
   const captured = capturedPieces(chess);
+  const score = materialScore(chess);
   for (const [color, name] of [['w', 'white'], ['b', 'black']]) {
+    $(`#score-${name}`).textContent = score.totals[color];
+    const advantage = color === 'w' ? score.advantage : -score.advantage;
+    $(`#advantage-${name}`).textContent = advantage > 0 ? `+${advantage}` : '';
     const display = $(`#captured-by-${name}`);
     display.textContent = captured[color].map((piece) => symbols[piece.color][piece.type]).join(' ') || '—';
     const descriptions = captured[color].map((piece) => `${piece.color === 'w' ? 'white' : 'black'} ${{ p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen' }[piece.type]}`);
     display.setAttribute('aria-label', descriptions.length ? `${name} captured ${descriptions.join(', ')}` : `${name} has captured no pieces`);
   }
   const history = chess.history();
-  $('#undo').disabled = history.length === 0 || (isOnline && !canRequest);
-  $('#reset').disabled = isOnline && !canRequest;
+  $('#undo').disabled = history.length === 0 || Boolean(flagged || localProposal) || (isOnline && !canRequest);
+  $('#reset').disabled = Boolean(localProposal) || (isOnline && !canRequest);
+  for (const id of ['time-preset', 'time-custom', 'time-increment']) $(`#${id}`).disabled = isOnline || history.length > 0 || localClock.started;
   $('#move-count').textContent = String(Math.ceil(history.length / 2)).padStart(2, '0');
   const moves = $('#moves');
   moves.replaceChildren();
@@ -171,31 +208,81 @@ function update({ silent = false } = {}) {
     }
     moves.scrollTop = moves.scrollHeight;
   }
-  const grid = $('#board-grid');
-  grid.replaceChildren();
-  for (let rank = 8; rank >= 1; rank--) {
-    for (let file = 0; file < 8; file++) {
-      const square = String.fromCharCode(97 + file) + rank;
-      const piece = chess.get(square);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.classList.toggle('dark', (file + rank) % 2 === 0);
-      button.classList.toggle('selected', game.selected === square);
-      button.classList.toggle('legal', game.legal.some((move) => move.to === square));
-      button.classList.toggle('in-check', checkedSquare === square);
-      button.textContent = piece ? symbols[piece.color][piece.type] : '';
-      const pieceName = piece ? `${piece.color === 'w' ? 'white' : 'black'} ${{ p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' }[piece.type]}` : 'empty';
-      button.setAttribute('aria-label', `${square}, ${pieceName}${checkedSquare === square ? ', in check' : ''}${game.legal.some((move) => move.to === square) ? ', legal destination' : ''}`);
-      button.dataset.square = square;
-      button.addEventListener('click', () => {
-        choose(square);
-        grid.querySelector(`[data-square="${square}"]`)?.focus();
-      });
-      grid.append(button);
+  const positionKey = `${chess.fen()}|${chess.pgn()}|${game.selected}`;
+  if (positionKey !== renderedPosition) {
+    renderedPosition = positionKey;
+    const grid = $('#board-grid');
+    grid.replaceChildren();
+    for (let rank = 8; rank >= 1; rank--) {
+      for (let file = 0; file < 8; file++) {
+        const square = String.fromCharCode(97 + file) + rank;
+        const piece = chess.get(square);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.classList.toggle('dark', (file + rank) % 2 === 0);
+        button.classList.toggle('selected', game.selected === square);
+        button.classList.toggle('legal', game.legal.some((move) => move.to === square));
+        button.classList.toggle('in-check', checkedSquare === square);
+        button.textContent = piece ? symbols[piece.color][piece.type] : '';
+        const pieceName = piece ? `${piece.color === 'w' ? 'white' : 'black'} ${{ p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' }[piece.type]}` : 'empty';
+        button.setAttribute('aria-label', `${square}, ${pieceName}${checkedSquare === square ? ', in check' : ''}${game.legal.some((move) => move.to === square) ? ', legal destination' : ''}`);
+        button.dataset.square = square;
+        button.addEventListener('click', () => {
+          choose(square);
+          grid.querySelector(`[data-square="${square}"]`)?.focus();
+        });
+        grid.append(button);
+      }
     }
+    renderer?.draw();
   }
-  renderer?.draw();
+  updateClocks();
 }
+
+function updateClocks() {
+  const clock = online?.room ? online.clock : localClock;
+  if (!clock) return;
+  let timedOut = false;
+  if (!online?.room) {
+    const before = clock.flagged;
+    clock.settle();
+    timedOut = !before && Boolean(clock.flagged);
+  }
+  for (const [color, name] of [['w', 'white'], ['b', 'black']]) {
+    const elapsed = online?.room && clock.running === color ? Math.max(0, Date.now() - online.clockReceivedAt) : 0;
+    const value = formatClock(clock.remaining[color] - elapsed);
+    $(`#clock-${name}`).textContent = value;
+    $(`#board-clock-${name}`).textContent = value;
+  }
+  if (timedOut) {
+    localProposal = null;
+    if (promotionTo) { promotionTo = null; $('#promotion-dialog').close(); }
+    game.clearSelection();
+    update();
+  }
+}
+
+function configureTime() {
+  const preset = $('#time-preset').value;
+  $('#time-custom').hidden = $('#time-custom-label').hidden = preset !== 'custom';
+  const minutes = preset === 'custom' ? $('#time-custom').value : preset;
+  const increment = $('#time-increment').value;
+  try {
+    if (!minutes.trim() || !increment.trim()) throw new Error('Enter both a duration and increment.');
+    const control = validateTimeControl({ initialMs: Number(minutes) * 60000, incrementMs: Number(increment) * 1000 });
+    localClock = new ChessClock(control);
+    validTimeControl = true;
+    $('#time-help').textContent = "Starts after White's first move.";
+  } catch (error) {
+    validTimeControl = false;
+    $('#time-help').textContent = error.message;
+  }
+  $('#create-room').disabled = !validTimeControl || Boolean(multiplayerUnavailable);
+  update();
+}
+
+for (const id of ['time-preset', 'time-custom', 'time-increment']) $(`#${id}`).addEventListener('input', configureTime);
+setInterval(updateClocks, 200);
 
 try {
   renderer = new Renderer($('#scene'), game, choose, lights);
@@ -224,11 +311,16 @@ document.addEventListener('keydown', () => { void sound.unlock(); }, { once: tru
 
 $('#undo').addEventListener('click', () => {
   if (online?.room) online.send({ type: 'propose', action: 'undo' });
-  else { game.undo(); update(); }
+  else {
+    if (localClock.settle()) { update(); return; }
+    localProposal = { action: 'undo' };
+    game.clearSelection();
+    update();
+  }
 });
 $('#reset').addEventListener('click', () => {
   if (online?.room) online.send({ type: 'propose', action: 'reset' });
-  else { game.reset(); update(); }
+  else { game.reset(); localClock.reset(); update(); }
 });
 $('#promotion-dialog').addEventListener('close', (event) => {
   const choice = event.currentTarget.returnValue;
@@ -240,12 +332,12 @@ $('#promotion-dialog').addEventListener('close', (event) => {
 $('#create-room').addEventListener('click', async () => {
   $('#create-room').disabled = true;
   online = new OnlineGame(game, onlineChange, multiplayerServer);
-  try { await online.create(); }
+  try { await online.create(localClock.control); }
   catch (error) {
     console.error('Unable to create online game:', error);
     $('#online-status').textContent = `Unable to create online game: ${error.message}`;
     online = null;
-  } finally { $('#create-room').disabled = false; }
+  } finally { $('#create-room').disabled = !validTimeControl || Boolean(multiplayerUnavailable); }
 });
 $('#copy-invite').addEventListener('click', async () => {
   try {
@@ -258,8 +350,23 @@ $('#copy-invite').addEventListener('click', async () => {
   update();
 });
 $('#leave-room').addEventListener('click', () => online?.leave());
-$('#proposal-accept').addEventListener('click', () => online?.send({ type: 'respond', accept: true }));
-$('#proposal-decline').addEventListener('click', () => online?.send({ type: 'respond', accept: false }));
+$('#proposal-accept').addEventListener('click', () => {
+  if (online?.room) online.send({ type: 'respond', accept: true });
+  else if (localProposal) {
+    const now = Date.now();
+    if (!localClock.settle(now)) {
+      game.undo();
+      localClock.pause(now);
+      if (!game.chess.isGameOver()) localClock.resume(game.chess.turn(), now);
+    }
+    localProposal = null;
+    update();
+  }
+});
+$('#proposal-decline').addEventListener('click', () => {
+  if (online?.room) online.send({ type: 'respond', accept: false });
+  else { localProposal = null; update(); }
+});
 $('#proposal-cancel').addEventListener('click', () => online?.send({ type: 'cancel' }));
 function renderLights(openIndex = 0) {
   const container = $('#lights');
@@ -339,6 +446,17 @@ $('#show-render-stats').addEventListener('change', (event) => {
 $('#camera-reset').addEventListener('click', () => renderer?.resetCamera());
 $('#zoom-in').addEventListener('click', () => renderer?.zoom(.85));
 $('#zoom-out').addEventListener('click', () => renderer?.zoom(1 / .85));
+$('#camera-lock').addEventListener('click', (event) => {
+  if (!renderer) return;
+  renderer.cameraLocked = !renderer.cameraLocked;
+  const locked = renderer.cameraLocked;
+  event.currentTarget.textContent = locked ? '🔒' : '🔓';
+  event.currentTarget.title = locked ? 'Unlock camera' : 'Lock camera';
+  event.currentTarget.setAttribute('aria-label', event.currentTarget.title);
+  event.currentTarget.setAttribute('aria-pressed', String(locked));
+  for (const id of ['zoom-in', 'zoom-out', 'camera-mode', 'camera-reset']) $(`#${id}`).disabled = locked;
+  $('.scene-hint').hidden = locked;
+});
 
 function restoreScene() {
   try {
@@ -349,14 +467,16 @@ function restoreScene() {
     }
     lights.splice(0, lights.length, ...scene.lights);
     if (renderer) {
-      renderer.azimuth = scene.camera.azimuth;
-      renderer.elevation = scene.camera.elevation;
-      renderer.distance = scene.camera.distance;
+      if (!renderer.cameraLocked) {
+        renderer.azimuth = scene.camera.azimuth;
+        renderer.elevation = scene.camera.elevation;
+        renderer.distance = scene.camera.distance;
+      }
       renderer.draw();
     }
     renderLights();
     $('#load-scene').disabled = false;
-    $('#scene-save-status').textContent = 'Saved scene restored from this browser.';
+    $('#scene-save-status').textContent = renderer?.cameraLocked ? 'Lights restored; unlock the camera to restore its position.' : 'Saved scene restored from this browser.';
   } catch (error) {
     console.error('Unable to load saved scene:', error);
     $('#scene-save-status').textContent = `Unable to load saved scene: ${error.message}`;

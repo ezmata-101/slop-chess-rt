@@ -23,13 +23,15 @@ export class OnlineGame {
     this.connected = false;
     this.presence = { w: false, b: false };
     this.proposal = null;
+    this.clock = null;
+    this.clockReceivedAt = 0;
     this.awaiting = false;
     this.message = '';
     this.stopped = false;
   }
 
-  async create() {
-    const response = await fetch(new URL('/api/rooms', this.serverUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+  async create(control) {
+    const response = await fetch(new URL('/api/rooms', this.serverUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(control) });
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       throw new Error(body?.error || `Could not create a room (HTTP ${response.status}).`);
@@ -73,6 +75,8 @@ export class OnlineGame {
         this.game.clearSelection();
         this.presence = data.presence;
         this.proposal = data.proposal;
+        this.clock = data.clock;
+        this.clockReceivedAt = Date.now();
         this.awaiting = false;
         this.message = '';
       } else if (data.type === 'error') {
@@ -88,6 +92,10 @@ export class OnlineGame {
       this.connected = false;
       this.awaiting = false;
       this.presence = { w: false, b: false };
+      if (this.clock?.running) {
+        this.clock.remaining[this.clock.running] = Math.max(0, this.clock.remaining[this.clock.running] - Math.max(0, Date.now() - this.clockReceivedAt));
+        this.clock.running = null;
+      }
       this.game.clearSelection();
       if (event.code === 4001) {
         this.stopped = true;
@@ -116,7 +124,7 @@ export class OnlineGame {
   }
 
   canMove() {
-    return this.connected && this.presence.w && this.presence.b && !this.awaiting && !this.proposal && this.game.chess.turn() === this.color;
+    return this.connected && this.presence.w && this.presence.b && !this.awaiting && !this.proposal && !this.clock?.flagged && this.game.chess.turn() === this.color;
   }
 
   leave() {

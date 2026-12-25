@@ -112,6 +112,44 @@ body {
   height: 38px;
 }
 
+.zoom-controls button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.board-clocks {
+  position: absolute;
+  right: 18px;
+  bottom: 47px;
+  display: flex;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.board-clocks span {
+  padding: 6px 8px;
+  background: #252921cc;
+  color: #f5eee1;
+  font-size: 9px;
+}
+
+.board-clocks strong,
+.clock {
+  font-variant-numeric: tabular-nums;
+}
+
+.clock {
+  margin-top: 3px;
+  font-size: 13px;
+}
+
+.settings-content input[type=number] {
+  border: 1px solid #cdcec1;
+  background: #f8f6ee;
+  padding: 7px;
+  color: #4a4b41;
+}
+
 .board-status {
   position: absolute;
   bottom: 17px;
@@ -144,6 +182,16 @@ dialog {
   .layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  @media (max-width: 340px) {
+    .zoom-controls {
+      top: 62px;
+    }
+
+    .check-banner {
+      top: 108px;
+    }
   }
 
   .layout.panel-hidden {
