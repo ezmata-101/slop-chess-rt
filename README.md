@@ -2,6 +2,14 @@
 
 A two-player browser chess game, playable on one device or online in a private room. The board and pieces are rendered in real time using analytic ray intersections in a WebGL 2 fragment shader, with ray-traced hard shadows, adjustable lights, and procedural wood. No chess engine is required.
 
+## Demo
+
+![A complete chess game shown with different cameras and lighting](demo/chess-game.gif)
+
+[Watch video with sound](demo/chess-game.mp4) · [Opening](demo/opening.png) · [Top-down view](demo/top-down.png) · [Checkmate](demo/checkmate.png)
+
+Replay of the 1858 Opera Game, played through checkmate in the app with controls hidden. The video uses the app's synthesized move, capture, check, and checkmate sounds; the GIF has no audio.
+
 ## Play now
 
 - [On-device play — GitHub Pages](https://ezmata-101.github.io/slop-chess-rt/): two players sharing one device.
@@ -23,7 +31,7 @@ npm start
 Open `http://localhost:3000`. For development, run `npm run dev` and open the Vite address. This starts the game server automatically; restarting Vite resets its online rooms. Run `npm test` for the focused tests.
 
 ## Play
-
+-- AI SLOPPP
 Click a piece and then a highlighted square. Drag the board to orbit; scroll or use the + / − buttons to zoom. **Controls** shows or hides the independently scrolling game panel while the board stays visible. Use the fullscreen button in the board's upper-right corner to expand it, and press Escape or the button again to exit. If native fullscreen is unavailable, the board fills the browser window instead. Expand **Settings** to adjust up to four lights, render quality, camera presets, and diagnostic views. The statistics overlay reports accumulation progress and frame intervals while rendering; GPU time and ray counts are not measured. Each light has its own color, intensity, position, and shadow toggle. X moves left/right, Y is height, and positive Z is toward White's starting side. **Reset lights** restores the original two-light setup. **Save scene** stores the lights and camera in this browser; the saved scene is restored on future visits and can be reapplied with **Load saved scene**. Saving replaces the previous saved scene, without affecting the other player. Expand **Play with keyboard** to select squares using keyboard-accessible buttons; this board is also available if WebGL 2 cannot start. Undo takes back one half-move. New game resets the position.
 
 To play remotely, choose **Create online game** and share the invite link with one other player. The creator plays White; the first person to open the link plays Black. Moves are validated by the server, and both players must approve an undo or new game. The game reconnects after a temporary disconnect; keep the same browser tab to retain your seat. The invite link grants access to the game, so share it only with your opponent. Lighting and camera settings are independent for each player.
